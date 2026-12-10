@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  ChevronUp,
   Dumbbell,
   History,
   LineChart,
@@ -34,6 +35,13 @@ export function App() {
 
   const [tab, setTab] = useState<TabId>('workout');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isWorkoutMinimized, setIsWorkoutMinimized] = useState(false);
+
+  useEffect(() => {
+    if (!activeWorkout) {
+      setIsWorkoutMinimized(false);
+    }
+  }, [activeWorkout]);
 
   // Auth listener
   useEffect(() => {
@@ -149,8 +157,35 @@ export function App() {
         </div>
       </nav>
 
+      {/* Minimized Active Workout Floating Mini-Bar */}
+      {activeWorkout && isWorkoutMinimized && (
+        <div className="fixed bottom-16 left-0 right-0 z-30 px-3 pb-1 pointer-events-none">
+          <button
+            type="button"
+            onClick={() => setIsWorkoutMinimized(false)}
+            className="pointer-events-auto max-w-xl mx-auto w-full bg-zinc-900/95 backdrop-blur-md border border-blue-500/40 shadow-lg shadow-black/50 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 active:scale-[0.99] transition"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              <div className="min-w-0 text-left">
+                <div className="text-xs font-bold text-white truncate">
+                  {activeWorkout.name}
+                </div>
+                <div className="text-[11px] text-zinc-400">Đang tập · Bấm để tiếp tục</div>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-600 text-xs font-bold text-white shrink-0">
+              Mở lại
+              <ChevronUp className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Active Workout Overlay */}
-      {activeWorkout && <ActiveWorkoutView />}
+      {activeWorkout && !isWorkoutMinimized && (
+        <ActiveWorkoutView onMinimize={() => setIsWorkoutMinimized(true)} />
+      )}
 
       {/* Settings Modal */}
       <SettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />

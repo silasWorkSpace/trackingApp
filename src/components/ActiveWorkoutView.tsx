@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Info,
   Plus,
   Sparkles,
@@ -33,7 +34,7 @@ function getSetBadge(setType: SetType, workingIndex: number) {
   }
 }
 
-export function ActiveWorkoutView() {
+export function ActiveWorkoutView({ onMinimize }: { onMinimize?: () => void }) {
   const {
     activeWorkout,
     unit,
@@ -55,6 +56,11 @@ export function ActiveWorkoutView() {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [detailExercise, setDetailExercise] = useState<Exercise | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [focusedField, setFocusedField] = useState<{
+    instanceId: string;
+    setId: string;
+    field: 'weight' | 'reps';
+  } | null>(null);
 
   useEffect(() => {
     if (!activeWorkout) return;
@@ -78,11 +84,23 @@ export function ActiveWorkoutView() {
   return (
     <div className="fixed inset-0 z-40 bg-zinc-950 flex flex-col">
       {/* Sticky Top Header */}
-      <header className="bg-zinc-900/95 backdrop-blur-md border-b border-zinc-800 px-4 py-3 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-bold text-base text-white truncate">{activeWorkout.name}</div>
-          <div className="text-xs text-zinc-400 tabular-nums">
-            {formatDuration(elapsedSec)} · {completedCount} sets đã xong
+      <header className="bg-zinc-900/95 backdrop-blur-md border-b border-zinc-800 px-3 py-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {onMinimize && (
+            <button
+              type="button"
+              onClick={onMinimize}
+              className="p-2 rounded-xl bg-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-700 transition shrink-0"
+              title="Thu nhỏ buổi tập"
+            >
+              <ChevronDown className="w-5 h-5" />
+            </button>
+          )}
+          <div className="min-w-0">
+            <div className="font-bold text-base text-white truncate">{activeWorkout.name}</div>
+            <div className="text-xs text-zinc-400 tabular-nums">
+              {formatDuration(elapsedSec)} · {completedCount} sets đã xong
+            </div>
           </div>
         </div>
 
@@ -178,7 +196,7 @@ export function ActiveWorkoutView() {
 
               {/* Sets Table */}
               <div className="space-y-1.5">
-                <div className="grid grid-cols-[40px_1fr_76px_68px_44px] gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1">
+                <div className="grid grid-cols-[36px_minmax(0,1fr)_64px_54px_40px] gap-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 px-1">
                   <span className="text-center">Set</span>
                   <span>Trước</span>
                   <span className="text-center">{unit}</span>
@@ -195,7 +213,7 @@ export function ActiveWorkoutView() {
                   return (
                     <div
                       key={s.id}
-                      className={`grid grid-cols-[40px_1fr_76px_68px_44px] gap-1.5 items-center p-1 rounded-xl transition ${
+                      className={`grid grid-cols-[36px_minmax(0,1fr)_64px_54px_40px] gap-1 items-center p-1 rounded-xl transition ${
                         s.is_completed ? 'bg-emerald-500/12' : 'bg-zinc-950/40'
                       }`}
                     >
@@ -210,7 +228,7 @@ export function ActiveWorkoutView() {
                       </button>
 
                       {/* Previous Session Column */}
-                      <div className="text-xs text-zinc-500 tabular-nums truncate pl-1">
+                      <div className="text-[11px] sm:text-xs text-zinc-500 tabular-nums whitespace-nowrap overflow-hidden text-ellipsis pl-0.5">
                         {s.previous_weight_kg !== undefined && s.previous_reps !== undefined
                           ? `${displayWeight(s.previous_weight_kg, unit)}${unit} × ${s.previous_reps}`
                           : '—'}
@@ -222,6 +240,10 @@ export function ActiveWorkoutView() {
                         inputMode="decimal"
                         step="0.5"
                         value={weightDisplay}
+                        onFocus={() =>
+                          setFocusedField({ instanceId: entry.instanceId, setId: s.id, field: 'weight' })
+                        }
+                        onBlur={() => setFocusedField(null)}
                         onChange={(e) => {
                           const raw = e.target.value;
                           if (raw === '') {
@@ -248,6 +270,10 @@ export function ActiveWorkoutView() {
                         type="number"
                         inputMode="numeric"
                         value={s.reps === '' ? '' : String(s.reps)}
+                        onFocus={() =>
+                          setFocusedField({ instanceId: entry.instanceId, setId: s.id, field: 'reps' })
+                        }
+                        onBlur={() => setFocusedField(null)}
                         onChange={(e) => {
                           const raw = e.target.value;
                           if (raw === '') {
@@ -316,6 +342,111 @@ export function ActiveWorkoutView() {
           Thêm bài tập vào buổi này
         </button>
       </div>
+
+      {/* Quick-Step Bar when weight or reps input is focused */}
+      {focusedField && (() => {
+        const targetEntry = activeWorkout.exercises.find(
+          (e) => e.instanceId === focusedField.instanceId,
+        );
+        const targetSet = targetEntry?.sets.find((s) => s.id === focusedField.setId);
+        if (!targetSet) return null;
+
+        const hasPrev =
+          targetSet.previous_weight_kg !== undefined || targetSet.previous_reps !== undefined;
+
+        const adjustWeight = (delta: number) => {
+          const current =
+            targetSet.weight_kg === ''
+              ? targetSet.previous_weight_kg !== undefined
+                ? displayWeight(targetSet.previous_weight_kg, unit)
+                : 0
+              : displayWeight(targetSet.weight_kg, unit);
+          const next = Math.max(0, Math.round((current + delta) * 100) / 100);
+          updateSet(focusedField.instanceId, focusedField.setId, {
+            weight_kg: parseInputToKg(next, unit),
+          });
+        };
+
+        const adjustReps = (delta: number) => {
+          const current =
+            targetSet.reps === ''
+              ? targetSet.previous_reps ?? 0
+              : targetSet.reps;
+          const next = Math.max(0, current + delta);
+          updateSet(focusedField.instanceId, focusedField.setId, { reps: next });
+        };
+
+        const copyPrevious = () => {
+          const patch: { weight_kg?: number; reps?: number } = {};
+          if (targetSet.previous_weight_kg !== undefined) {
+            patch.weight_kg = targetSet.previous_weight_kg;
+          }
+          if (targetSet.previous_reps !== undefined) {
+            patch.reps = targetSet.previous_reps;
+          }
+          updateSet(focusedField.instanceId, focusedField.setId, patch);
+        };
+
+        return (
+          <div
+            onMouseDown={(e) => e.preventDefault()}
+            className="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900/95 backdrop-blur-md border-t border-zinc-800 px-3 py-2 safe-bottom"
+          >
+            <div className="max-w-xl mx-auto flex items-center justify-between gap-1.5 overflow-x-auto">
+              <div className="flex items-center gap-1.5">
+                {focusedField.field === 'weight' ? (
+                  <>
+                    {[-2.5, -1.25, 1.25, 2.5].map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        onClick={() => adjustWeight(delta)}
+                        className="px-2.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-xs font-bold text-zinc-100 tabular-nums transition"
+                      >
+                        {delta > 0 ? `+${delta}` : delta}
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    {[-1, 1].map((delta) => (
+                      <button
+                        key={delta}
+                        type="button"
+                        onClick={() => adjustReps(delta)}
+                        className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-xs font-bold text-zinc-100 tabular-nums transition"
+                      >
+                        {delta > 0 ? `+${delta}` : delta}
+                      </button>
+                    ))}
+                  </>
+                )}
+
+                {hasPrev && (
+                  <button
+                    type="button"
+                    onClick={copyPrevious}
+                    className="px-2.5 py-2 rounded-lg bg-blue-600/20 border border-blue-500/30 hover:bg-blue-600/30 active:scale-95 text-xs font-semibold text-blue-300 whitespace-nowrap transition"
+                  >
+                    Copy trước
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  (document.activeElement as HTMLElement | null)?.blur();
+                  setFocusedField(null);
+                }}
+                className="px-3 py-2 rounded-lg bg-zinc-800 text-xs font-semibold text-zinc-300 hover:text-white shrink-0"
+              >
+                Xong
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modals */}
       <ExercisePickerModal
