@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -9,10 +9,13 @@ import {
   Search,
   X,
   Utensils,
+  Camera,
+  Loader2,
 } from 'lucide-react';
 import { useAppStore } from '../stores/useAppStore';
 import { SEED_FOODS } from '../data/seedFoods';
 import { FoodItem, MealType } from '../types/database';
+import { resizeImageToBase64 } from '../utils/imageResize';
 
 const MEAL_SECTIONS: { type: MealType; label: string }[] = [
   { type: 'breakfast', label: 'Sáng' },
@@ -87,10 +90,16 @@ export function NutritionPage() {
 
   // Quick add fields
   const [quickName, setQuickName] = useState('');
+  const [quickGrams, setQuickGrams] = useState('100');
   const [quickCal, setQuickCal] = useState('');
   const [quickP, setQuickP] = useState('');
   const [quickC, setQuickC] = useState('');
   const [quickF, setQuickF] = useState('');
+
+  // AI photo analysis state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const dayLogs = useMemo(
     () => nutritionLogs.filter((l) => l.logged_at === selectedDate),
@@ -169,10 +178,13 @@ export function NutritionPage() {
     setSelectedFood(null);
     setFoodGrams('100');
     setQuickName('');
+    setQuickGrams('100');
     setQuickCal('');
     setQuickP('');
     setQuickC('');
     setQuickF('');
+    setAiLoading(false);
+    setAiError(null);
   };
 
   const handleAddFromLibrary = async () => {
@@ -198,13 +210,49 @@ export function NutritionPage() {
       logged_at: selectedDate,
       meal_type: addMealType,
       food_name: quickName.trim(),
-      grams: 100,
+      grams: Math.max(1, Math.round(Number(quickGrams) || 100)),
       calories: Math.max(0, Math.round(Number(quickCal) || 0)),
       protein_g: Math.max(0, Math.round((Number(quickP) || 0) * 10) / 10),
       carbs_g: Math.max(0, Math.round((Number(quickC) || 0) * 10) / 10),
       fat_g: Math.max(0, Math.round((Number(quickF) || 0) * 10) / 10),
     });
     setAddMealType(null);
+  };
+
+  const handleAiPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setAiError(null);
+    setAiLoading(true);
+    try {
+      const { base64, mimeType } = await resizeImageToBase64(file);
+      const res = await fetch('/api/analyze-food', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64, mimeType }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Không thể phân tích ảnh');
+      }
+
+      setQuickName(String(data.food_name ?? ''));
+      setQuickGrams(String(data.grams ?? 100));
+      setQuickCal(String(data.calories ?? 0));
+      setQuickP(String(data.protein_g ?? 0));
+      setQuickC(String(data.carbs_g ?? 0));
+      setQuickF(String(data.fat_g ?? 0));
+      setAddTab('quick');
+    } catch (err) {
+      setAiError(
+        err instanceof Error ? err.message : 'Không thể phân tích ảnh. Vui lòng thử lại.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   const remainingCal = Math.round(nutritionTarget.calories - totals.calories);
@@ -595,6 +643,38 @@ export function NutritionPage() {
               </button>
             </div>
 
+            {/* AI Photo Analysis */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleAiPhotoSelect(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={aiLoading}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition disabled:opacity-60"
+            >
+              {aiLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>AI đang phân tích ảnh...</span>
+                </>
+              ) : (
+                <>
+                  <Camera className="w-4 h-4" />
+                  <span>Chụp / Chọn ảnh AI</span>
+                </>
+              )}
+            </button>
+            {aiError && (
+              <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-300">
+                {aiError}
+              </div>
+            )}
+
             {/* Tabs */}
             <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1 rounded-xl">
               <button
@@ -713,6 +793,15 @@ export function NutritionPage() {
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-xs text-zinc-400 block mb-1">Khối lượng (g)</label>
+                    <input
+                      type="number"
+                      value={quickGrams}
+                      onChange={(e) => setQuickGrams(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                    />
+                  </div>
                   <div>
                     <label className="text-xs text-zinc-400 block mb-1">Calories (kcal)</label>
                     <input
