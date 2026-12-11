@@ -155,6 +155,43 @@ alter table public.body_weights enable row level security;
 create policy "Users can manage own body weights"
   on public.body_weights for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
+-- 8. Nutrition Targets
+create table if not exists public.nutrition_targets (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  calories numeric(7, 1) not null default 2000,
+  protein_g numeric(6, 1) not null default 150,
+  carbs_g numeric(6, 1) not null default 200,
+  fat_g numeric(6, 1) not null default 65,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.nutrition_targets enable row level security;
+
+create policy "Users can manage own nutrition targets"
+  on public.nutrition_targets for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- 9. Nutrition Logs
+create table if not exists public.nutrition_logs (
+  id uuid primary key default uuid_generate_v4(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  logged_at date not null,
+  meal_type text not null check (meal_type in ('breakfast', 'lunch', 'dinner', 'snack')),
+  food_name text not null,
+  grams numeric(8, 2) not null default 100,
+  calories numeric(8, 2) not null default 0,
+  protein_g numeric(7, 2) not null default 0,
+  carbs_g numeric(7, 2) not null default 0,
+  fat_g numeric(7, 2) not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists nutrition_logs_user_date_idx on public.nutrition_logs (user_id, logged_at desc);
+
+alter table public.nutrition_logs enable row level security;
+
+create policy "Users can manage own nutrition logs"
+  on public.nutrition_logs for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
 -- Grant permissions to authenticated users
 grant usage on schema public to authenticated;
 grant all on all tables in schema public to authenticated;

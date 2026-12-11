@@ -18,12 +18,23 @@ import type {
   ActiveWorkout,
   BodyWeightRecord,
   Exercise,
+  NutritionLog,
+  NutritionTarget,
   Routine,
   SetType,
   WeightUnit,
   WorkoutRecord,
   WorkoutSetRecord,
 } from '../types/database';
+
+const DEFAULT_NUTRITION_TARGET: NutritionTarget = {
+  user_id: 'local',
+  calories: 2200,
+  protein_g: 150,
+  carbs_g: 240,
+  fat_g: 70,
+  updated_at: '',
+};
 
 function uid(): string {
   return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -52,6 +63,8 @@ interface AppState {
   routines: Routine[];
   workouts: WorkoutRecord[];
   bodyWeights: BodyWeightRecord[];
+  nutritionTarget: NutritionTarget;
+  nutritionLogs: NutritionLog[];
 
   activeWorkout: ActiveWorkout | null;
   restTimer: RestTimerState;
@@ -91,6 +104,11 @@ interface AppState {
   deleteExercise: (id: string) => Promise<void>;
   logBodyWeight: (weightKg: number, loggedAt: string, notes?: string) => Promise<void>;
 
+  // Nutrition
+  saveNutritionTarget: (target: Omit<NutritionTarget, 'user_id' | 'updated_at'>) => Promise<void>;
+  addNutritionLog: (log: Omit<NutritionLog, 'id' | 'user_id' | 'created_at'>) => Promise<void>;
+  deleteNutritionLog: (id: string) => Promise<void>;
+
   // Helpers
   getLastExerciseSets: (exerciseId: string) => WorkoutSetRecord[];
 }
@@ -120,6 +138,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   routines: [],
   workouts: [],
   bodyWeights: [],
+  nutritionTarget: DEFAULT_NUTRITION_TARGET,
+  nutritionLogs: [],
 
   activeWorkout: null,
   restTimer: {
@@ -149,6 +169,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         routines: data.routines,
         workouts: data.workouts,
         bodyWeights: data.bodyWeights,
+        nutritionTarget: data.nutritionTarget ?? DEFAULT_NUTRITION_TARGET,
+        nutritionLogs: data.nutritionLogs,
         unit: data.profile?.unit_preference ?? 'kg',
         defaultRestSeconds: data.profile?.default_rest_seconds ?? 90,
         activeWorkout: savedActive,
@@ -648,6 +670,67 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const pendingCount = await queueAndSyncMutation(
       { id: uid(), type: 'UPSERT_BODY_WEIGHT', payload: record, createdAt: Date.now() },
+      user?.id ?? null,
+    );
+    set({ pendingSyncCount: pendingCount });
+  },
+
+  saveNutritionTarget: async (target) => {
+    const { user } = get();
+    const userId = user?.id ?? 'local';
+    const nextTarget: NutritionTarget = {
+      user_id: userId,
+      calories: target.calories,
+      protein_g: target.protein_g,
+      carbs_g: target.carbs_g,
+      fat_g: target.fat_g,
+      updated_at: new Date().toISOString(),
+    };
+    set({ nutritionTarget: nextTarget });
+    await persistLocalCaches({ nutritionTarget: nextTarget });
+
+    const pendingCount = await queueAndSyncMutation(
+      { id: uid(), type: 'UPSERT_NUTRITION_TARGET', payload: nextTarget, createdAt: Date.now() },
+      user?.id ?? null,
+    );
+    set({ pendingSyncCount: pendingCount });
+  },
+
+  addNutritionLog: async (log) => {
+    const { nutritionLogs, user } = get();
+    const userId = user?.id ?? 'local';
+    const record: NutritionLog = {
+      id: uid(),
+      user_id: userId,
+      logged_at: log.logged_at,
+      meal_type: log.meal_type,
+      food_name: log.food_name,
+      grams: log.grams,
+      calories: log.calories,
+      protein_g: log.protein_g,
+      carbs_g: log.carbs_g,
+      fat_g: log.fat_g,
+      created_at: new Date().toISOString(),
+    };
+    const nextLogs = [record, ...nutritionLogs];
+    set({ nutritionLogs: nextLogs });
+    await persistLocalCaches({ nutritionLogs: nextLogs });
+
+    const pendingCount = await queueAndSyncMutation(
+      { id: uid(), type: 'UPSERT_NUTRITION_LOG', payload: record, createdAt: Date.now() },
+      user?.id ?? null,
+    );
+    set({ pendingSyncCount: pendingCount });
+  },
+
+  deleteNutritionLog: async (id) => {
+    const { nutritionLogs, user } = get();
+    const nextLogs = nutritionLogs.filter((l) => l.id !== id);
+    set({ nutritionLogs: nextLogs });
+    await persistLocalCaches({ nutritionLogs: nextLogs });
+
+    const pendingCount = await queueAndSyncMutation(
+      { id: uid(), type: 'DELETE_NUTRITION_LOG', payload: { id }, createdAt: Date.now() },
       user?.id ?? null,
     );
     set({ pendingSyncCount: pendingCount });

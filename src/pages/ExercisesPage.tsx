@@ -229,10 +229,16 @@ export function ExercisesPage() {
                 </label>
                 <input
                   type="number"
-                  step={15}
-                  min={15}
-                  value={newRest}
-                  onChange={(e) => setNewRest(Math.max(15, parseInt(e.target.value || '90', 10)))}
+                  inputMode="numeric"
+                  min={5}
+                  value={newRest === 0 ? '' : newRest}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setNewRest(raw === '' ? 0 : Math.max(0, parseInt(raw, 10) || 0));
+                  }}
+                  onBlur={() => {
+                    if (newRest < 5) setNewRest(90);
+                  }}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2.5 text-white"
                 />
               </div>

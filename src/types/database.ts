@@ -154,3 +154,37 @@ export interface OverloadSuggestion {
   suggestedRepsText: string;
   reason: string;
 }
+
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+
+export interface NutritionTarget {
+  user_id: string;
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  updated_at?: string;
+}
+
+export interface NutritionLog {
+  id: string;
+  user_id: string;
+  logged_at: string; // YYYY-MM-DD
+  meal_type: MealType;
+  food_name: string;
+  grams: number;
+  calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  created_at?: string;
+}
+
+export interface FoodItem {
+  id: string;
+  name: string;
+  calories_per_100g: number;
+  protein_per_100g: number;
+  carbs_per_100g: number;
+  fat_per_100g: number;
+}

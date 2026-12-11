@@ -3,6 +3,8 @@ import type {
   ActiveWorkout,
   BodyWeightRecord,
   Exercise,
+  NutritionLog,
+  NutritionTarget,
   Routine,
   WorkoutRecord,
 } from '../types/database';
@@ -14,7 +16,10 @@ export type PendingMutation =
   | { id: string; type: 'SAVE_ROUTINE'; payload: Routine; createdAt: number }
   | { id: string; type: 'DELETE_ROUTINE'; payload: { id: string }; createdAt: number }
   | { id: string; type: 'UPSERT_EXERCISE'; payload: Exercise; createdAt: number }
-  | { id: string; type: 'DELETE_EXERCISE'; payload: { id: string }; createdAt: number };
+  | { id: string; type: 'DELETE_EXERCISE'; payload: { id: string }; createdAt: number }
+  | { id: string; type: 'UPSERT_NUTRITION_TARGET'; payload: NutritionTarget; createdAt: number }
+  | { id: string; type: 'UPSERT_NUTRITION_LOG'; payload: NutritionLog; createdAt: number }
+  | { id: string; type: 'DELETE_NUTRITION_LOG'; payload: { id: string }; createdAt: number };
 
 interface IronLogDB extends DBSchema {
   active_workout: {

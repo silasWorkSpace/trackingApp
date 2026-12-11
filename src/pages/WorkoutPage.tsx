@@ -287,16 +287,26 @@ export function WorkoutPage() {
                         <label className="text-zinc-500 block mb-1">Nghỉ (giây)</label>
                         <input
                           type="number"
-                          step={15}
-                          min={15}
-                          value={re.rest_seconds}
+                          inputMode="numeric"
+                          min={5}
+                          value={re.rest_seconds === 0 ? '' : re.rest_seconds}
                           onChange={(e) => {
-                            const val = Math.max(15, parseInt(e.target.value || '60', 10));
+                            const raw = e.target.value;
+                            const val = raw === '' ? 0 : Math.max(0, parseInt(raw, 10) || 0);
                             setRoutineExercises((prev) =>
                               prev.map((item) =>
                                 item.id === re.id ? { ...item, rest_seconds: val } : item,
                               ),
                             );
+                          }}
+                          onBlur={() => {
+                            if (re.rest_seconds < 5) {
+                              setRoutineExercises((prev) =>
+                                prev.map((item) =>
+                                  item.id === re.id ? { ...item, rest_seconds: 60 } : item,
+                                ),
+                              );
+                            }
                           }}
                           className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1.5 text-center text-white"
                         />

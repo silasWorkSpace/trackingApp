@@ -11,6 +11,8 @@ import { SEED_EXERCISES } from '../data/seedExercises';
 import type {
   BodyWeightRecord,
   Exercise,
+  NutritionLog,
+  NutritionTarget,
   Profile,
   Routine,
   WorkoutRecord,
@@ -22,6 +24,8 @@ export interface HydratedData {
   routines: Routine[];
   workouts: WorkoutRecord[];
   bodyWeights: BodyWeightRecord[];
+  nutritionTarget: NutritionTarget | null;
+  nutritionLogs: NutritionLog[];
 }
 
 const CACHE_KEYS = {
@@ -30,6 +34,8 @@ const CACHE_KEYS = {
   ROUTINES: 'routines',
   WORKOUTS: 'workouts',
   BODY_WEIGHTS: 'body_weights',
+  NUTRITION_TARGET: 'nutrition_target',
+  NUTRITION_LOGS: 'nutrition_logs',
 };
 
 async function executeMutationOnSupabase(
@@ -174,6 +180,51 @@ async function executeMutationOnSupabase(
       if (error) throw error;
       break;
     }
+
+    case 'UPSERT_NUTRITION_TARGET': {
+      const t = mutation.payload;
+      const { error } = await supabase.from('nutrition_targets').upsert(
+        {
+          user_id: userId,
+          calories: t.calories,
+          protein_g: t.protein_g,
+          carbs_g: t.carbs_g,
+          fat_g: t.fat_g,
+          updated_at: t.updated_at,
+        },
+        { onConflict: 'user_id' },
+      );
+      if (error) throw error;
+      break;
+    }
+
+    case 'UPSERT_NUTRITION_LOG': {
+      const l = mutation.payload;
+      const { error } = await supabase.from('nutrition_logs').upsert({
+        id: l.id,
+        user_id: userId,
+        logged_at: l.logged_at,
+        meal_type: l.meal_type,
+        food_name: l.food_name,
+        grams: l.grams,
+        calories: l.calories,
+        protein_g: l.protein_g,
+        carbs_g: l.carbs_g,
+        fat_g: l.fat_g,
+      });
+      if (error) throw error;
+      break;
+    }
+
+    case 'DELETE_NUTRITION_LOG': {
+      const { error } = await supabase
+        .from('nutrition_logs')
+        .delete()
+        .eq('id', mutation.payload.id)
+        .eq('user_id', userId);
+      if (error) throw error;
+      break;
+    }
   }
 }
 
@@ -214,6 +265,8 @@ export async function loadHydratedData(userId: string | null): Promise<HydratedD
   const cachedRoutines = (await getLocalCache<Routine[]>(CACHE_KEYS.ROUTINES)) ?? [];
   const cachedWorkouts = (await getLocalCache<WorkoutRecord[]>(CACHE_KEYS.WORKOUTS)) ?? [];
   const cachedBodyWeights = (await getLocalCache<BodyWeightRecord[]>(CACHE_KEYS.BODY_WEIGHTS)) ?? [];
+  const cachedNutritionTarget = await getLocalCache<NutritionTarget>(CACHE_KEYS.NUTRITION_TARGET);
+  const cachedNutritionLogs = (await getLocalCache<NutritionLog[]>(CACHE_KEYS.NUTRITION_LOGS)) ?? [];
 
   if (!userId || !isSupabaseConfigured || !navigator.onLine) {
     return {
@@ -222,22 +275,35 @@ export async function loadHydratedData(userId: string | null): Promise<HydratedD
       routines: cachedRoutines,
       workouts: cachedWorkouts,
       bodyWeights: cachedBodyWeights,
+      nutritionTarget: cachedNutritionTarget,
+      nutritionLogs: cachedNutritionLogs,
     };
   }
 
   try {
     await flushPendingMutations(userId);
 
-    const [profileRes, exercisesRes, routinesRes, routineExRes, workoutsRes, setsRes, bwRes] =
-      await Promise.all([
-        supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
-        supabase.from('exercises').select('*').eq('user_id', userId),
-        supabase.from('routines').select('*').eq('user_id', userId).order('sort_order'),
-        supabase.from('routine_exercises').select('*').eq('user_id', userId).order('sort_order'),
-        supabase.from('workouts').select('*').eq('user_id', userId).order('started_at', { ascending: false }).limit(200),
-        supabase.from('workout_sets').select('*').eq('user_id', userId).order('set_order'),
-        supabase.from('body_weights').select('*').eq('user_id', userId).order('logged_at', { ascending: true }),
-      ]);
+    const [
+      profileRes,
+      exercisesRes,
+      routinesRes,
+      routineExRes,
+      workoutsRes,
+      setsRes,
+      bwRes,
+      nutTargetRes,
+      nutLogsRes,
+    ] = await Promise.all([
+      supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
+      supabase.from('exercises').select('*').eq('user_id', userId),
+      supabase.from('routines').select('*').eq('user_id', userId).order('sort_order'),
+      supabase.from('routine_exercises').select('*').eq('user_id', userId).order('sort_order'),
+      supabase.from('workouts').select('*').eq('user_id', userId).order('started_at', { ascending: false }).limit(200),
+      supabase.from('workout_sets').select('*').eq('user_id', userId).order('set_order'),
+      supabase.from('body_weights').select('*').eq('user_id', userId).order('logged_at', { ascending: true }),
+      supabase.from('nutrition_targets').select('*').eq('user_id', userId).maybeSingle(),
+      supabase.from('nutrition_logs').select('*').eq('user_id', userId).order('logged_at', { ascending: false }),
+    ]);
 
     const profile = (profileRes.data as Profile | null) ?? cachedProfile;
 
@@ -268,6 +334,8 @@ export async function loadHydratedData(userId: string | null): Promise<HydratedD
     );
 
     const bodyWeights = (bwRes.data ?? []) as BodyWeightRecord[];
+    const nutritionTarget = (nutTargetRes.data as NutritionTarget | null) ?? cachedNutritionTarget;
+    const nutritionLogs = (nutLogsRes.data ?? []) as NutritionLog[];
 
     await Promise.all([
       setLocalCache(CACHE_KEYS.PROFILE, profile),
@@ -275,9 +343,19 @@ export async function loadHydratedData(userId: string | null): Promise<HydratedD
       setLocalCache(CACHE_KEYS.ROUTINES, routines),
       setLocalCache(CACHE_KEYS.WORKOUTS, workouts),
       setLocalCache(CACHE_KEYS.BODY_WEIGHTS, bodyWeights),
+      setLocalCache(CACHE_KEYS.NUTRITION_TARGET, nutritionTarget),
+      setLocalCache(CACHE_KEYS.NUTRITION_LOGS, nutritionLogs),
     ]);
 
-    return { profile, exercises, routines, workouts, bodyWeights };
+    return {
+      profile,
+      exercises,
+      routines,
+      workouts,
+      bodyWeights,
+      nutritionTarget,
+      nutritionLogs,
+    };
   } catch (err) {
     console.warn('Failed to fetch from Supabase, falling back to local cache:', err);
     return {
@@ -286,6 +364,8 @@ export async function loadHydratedData(userId: string | null): Promise<HydratedD
       routines: cachedRoutines,
       workouts: cachedWorkouts,
       bodyWeights: cachedBodyWeights,
+      nutritionTarget: cachedNutritionTarget,
+      nutritionLogs: cachedNutritionLogs,
     };
   }
 }
@@ -297,5 +377,7 @@ export async function persistLocalCaches(data: Partial<HydratedData>): Promise<v
   if (data.routines !== undefined) tasks.push(setLocalCache(CACHE_KEYS.ROUTINES, data.routines));
   if (data.workouts !== undefined) tasks.push(setLocalCache(CACHE_KEYS.WORKOUTS, data.workouts));
   if (data.bodyWeights !== undefined) tasks.push(setLocalCache(CACHE_KEYS.BODY_WEIGHTS, data.bodyWeights));
+  if (data.nutritionTarget !== undefined) tasks.push(setLocalCache(CACHE_KEYS.NUTRITION_TARGET, data.nutritionTarget));
+  if (data.nutritionLogs !== undefined) tasks.push(setLocalCache(CACHE_KEYS.NUTRITION_LOGS, data.nutritionLogs));
   await Promise.all(tasks);
 }

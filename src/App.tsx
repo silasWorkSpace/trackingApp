@@ -5,6 +5,7 @@ import {
   History,
   LineChart,
   BookOpen,
+  Utensils,
   Settings,
   WifiOff,
 } from 'lucide-react';
@@ -15,10 +16,11 @@ import { WorkoutPage } from './pages/WorkoutPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { ProgressPage } from './pages/ProgressPage';
 import { ExercisesPage } from './pages/ExercisesPage';
+import { NutritionPage } from './pages/NutritionPage';
 import { SettingsModal } from './pages/SettingsPage';
 import { ActiveWorkoutView } from './components/ActiveWorkoutView';
 
-type TabId = 'workout' | 'history' | 'progress' | 'exercises';
+type TabId = 'workout' | 'history' | 'progress' | 'exercises' | 'nutrition';
 
 export function App() {
   const {
@@ -129,16 +131,18 @@ export function App() {
         {tab === 'history' && <HistoryPage />}
         {tab === 'progress' && <ProgressPage />}
         {tab === 'exercises' && <ExercisesPage />}
+        {tab === 'nutrition' && <NutritionPage />}
       </main>
 
       {/* Bottom Navigation Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 bg-zinc-950/95 backdrop-blur-md border-t border-zinc-900 safe-bottom">
-        <div className="max-w-xl mx-auto grid grid-cols-4">
+        <div className="max-w-xl mx-auto grid grid-cols-5">
           {[
             { id: 'workout', label: 'Tập luyện', icon: Dumbbell },
             { id: 'history', label: 'Lịch sử', icon: History },
             { id: 'progress', label: 'Thống kê', icon: LineChart },
             { id: 'exercises', label: 'Bài tập', icon: BookOpen },
+            { id: 'nutrition', label: 'Dinh dưỡng', icon: Utensils },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
