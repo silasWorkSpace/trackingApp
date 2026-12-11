@@ -158,6 +158,14 @@ export function NutritionPage() {
     setTargetP(String(protein));
     setTargetC(String(carbs));
     setTargetF(String(fat));
+    try {
+      localStorage.setItem(
+        'ironlog_tdee_meta',
+        JSON.stringify({ tdee: Math.round(tdee), goal }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
     setShowTdeeCalc(false);
   };
 
