@@ -84,7 +84,8 @@ export function ActiveWorkoutView({ onMinimize }: { onMinimize?: () => void }) {
   return (
     <div className="fixed inset-0 z-40 bg-zinc-950 flex flex-col">
       {/* Sticky Top Header */}
-      <header className="bg-zinc-900/95 backdrop-blur-md border-b border-zinc-800 px-3 py-3 flex items-center justify-between gap-2">
+      <header className="bg-zinc-900/95 backdrop-blur-md border-b border-zinc-800 safe-top">
+        <div className="px-3 py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {onMinimize && (
             <button
@@ -120,6 +121,7 @@ export function ActiveWorkoutView({ onMinimize }: { onMinimize?: () => void }) {
           >
             Hoàn thành
           </button>
+        </div>
         </div>
       </header>
 

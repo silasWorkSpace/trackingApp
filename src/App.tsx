@@ -99,7 +99,8 @@ export function App() {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col max-w-xl mx-auto">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-900 px-4 py-3 flex items-center justify-between">
+      <header className="sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-900 safe-top">
+        <div className="px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Dumbbell className="w-5 h-5 text-blue-500" />
           <span className="font-extrabold text-base tracking-tight text-white">IronLog</span>
@@ -119,6 +120,7 @@ export function App() {
         >
           <Settings className="w-5 h-5" />
         </button>
+        </div>
       </header>
 
       {/* Main Content */}

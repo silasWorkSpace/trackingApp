@@ -154,3 +154,8 @@ alter table public.body_weights enable row level security;
 
 create policy "Users can manage own body weights"
   on public.body_weights for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- Grant permissions to authenticated users
+grant usage on schema public to authenticated;
+grant all on all tables in schema public to authenticated;
+grant all on all sequences in schema public to authenticated;
