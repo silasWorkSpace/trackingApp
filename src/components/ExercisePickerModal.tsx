@@ -56,15 +56,17 @@ export function ExercisePickerModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex flex-col">
-      <div className="bg-zinc-950 border-b border-zinc-800 px-4 py-3 flex items-center justify-between">
-        <h2 className="text-base font-bold text-white">Chọn bài tập</h2>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800"
-        >
-          <X className="w-5 h-5" />
-        </button>
+      <div className="bg-zinc-950 border-b border-zinc-800 safe-top">
+        <div className="px-4 py-3 flex items-center justify-between">
+          <h2 className="text-base font-bold text-white">Chọn bài tập</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       <div className="p-3 space-y-2.5 bg-zinc-950 border-b border-zinc-900">

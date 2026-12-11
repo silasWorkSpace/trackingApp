@@ -169,25 +169,27 @@ export function WorkoutPage() {
       {/* Routine Builder Modal */}
       {builderOpen && (
         <div className="fixed inset-0 z-50 bg-zinc-950 flex flex-col">
-          <header className="bg-zinc-900 border-b border-zinc-800 px-4 py-3 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => setBuilderOpen(false)}
-              className="p-1.5 text-zinc-400 hover:text-white"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <h2 className="font-bold text-base text-white">
-              {editingId ? 'Chỉnh sửa Routine' : 'Tạo Routine mới'}
-            </h2>
-            <button
-              type="button"
-              onClick={() => void handleSaveRoutine()}
-              disabled={!routineName.trim()}
-              className="px-3.5 py-1.5 rounded-xl bg-blue-600 disabled:opacity-40 text-sm font-bold text-white"
-            >
-              Lưu
-            </button>
+          <header className="bg-zinc-900 border-b border-zinc-800 safe-top">
+            <div className="px-4 py-3 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setBuilderOpen(false)}
+                className="p-1.5 text-zinc-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <h2 className="font-bold text-base text-white">
+                {editingId ? 'Chỉnh sửa Routine' : 'Tạo Routine mới'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => void handleSaveRoutine()}
+                disabled={!routineName.trim()}
+                className="px-3.5 py-1.5 rounded-xl bg-blue-600 disabled:opacity-40 text-sm font-bold text-white"
+              >
+                Lưu
+              </button>
+            </div>
           </header>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
