@@ -98,6 +98,13 @@ export function NutritionPage() {
   const [quickP, setQuickP] = useState('');
   const [quickC, setQuickC] = useState('');
   const [quickF, setQuickF] = useState('');
+  const [aiBaseMacros, setAiBaseMacros] = useState<{
+    grams: number;
+    calories: number;
+    protein: number;
+    carbs: number;
+    fat: number;
+  } | null>(null);
   const [saveToLibrary, setSaveToLibrary] = useState(false);
 
   // Custom foods persisted in localStorage
@@ -307,11 +314,17 @@ export function NutritionPage() {
       }
 
       setQuickName(String(data.food_name ?? quickName.trim()));
-      setQuickGrams(String(data.grams ?? 100));
-      setQuickCal(String(data.calories ?? 0));
-      setQuickP(String(data.protein_g ?? 0));
-      setQuickC(String(data.carbs_g ?? 0));
-      setQuickF(String(data.fat_g ?? 0));
+      const g = Number(data.grams ?? 100) || 100;
+      const cal = Number(data.calories ?? 0);
+      const p = Number(data.protein_g ?? 0);
+      const c = Number(data.carbs_g ?? 0);
+      const f = Number(data.fat_g ?? 0);
+      setQuickGrams(String(g));
+      setQuickCal(String(cal));
+      setQuickP(String(p));
+      setQuickC(String(c));
+      setQuickF(String(f));
+      setAiBaseMacros({ grams: g, calories: cal, protein: p, carbs: c, fat: f });
       setSaveToLibrary(true);
     } catch (err) {
       setAiError(
@@ -343,11 +356,17 @@ export function NutritionPage() {
       }
 
       setQuickName(String(data.food_name ?? ''));
-      setQuickGrams(String(data.grams ?? 100));
-      setQuickCal(String(data.calories ?? 0));
-      setQuickP(String(data.protein_g ?? 0));
-      setQuickC(String(data.carbs_g ?? 0));
-      setQuickF(String(data.fat_g ?? 0));
+      const g = Number(data.grams ?? 100) || 100;
+      const cal = Number(data.calories ?? 0);
+      const p = Number(data.protein_g ?? 0);
+      const c = Number(data.carbs_g ?? 0);
+      const f = Number(data.fat_g ?? 0);
+      setQuickGrams(String(g));
+      setQuickCal(String(cal));
+      setQuickP(String(p));
+      setQuickC(String(c));
+      setQuickF(String(f));
+      setAiBaseMacros({ grams: g, calories: cal, protein: p, carbs: c, fat: f });
       setSaveToLibrary(true);
       setAddTab('quick');
     } catch (err) {
@@ -939,11 +958,27 @@ export function NutritionPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Khối lượng (g)</label>
+                    <label className="text-xs text-zinc-400 block mb-1">
+                      Khối lượng (g){' '}
+                      {aiBaseMacros && (
+                        <span className="text-[10px] text-blue-400">(tự quy đổi macro)</span>
+                      )}
+                    </label>
                     <input
                       type="number"
                       value={quickGrams}
-                      onChange={(e) => setQuickGrams(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setQuickGrams(val);
+                        const num = parseFloat(val);
+                        if (aiBaseMacros && aiBaseMacros.grams > 0 && !Number.isNaN(num) && num >= 0) {
+                          const ratio = num / aiBaseMacros.grams;
+                          setQuickCal(String(Math.round(aiBaseMacros.calories * ratio)));
+                          setQuickP(String(Math.round(aiBaseMacros.protein * ratio * 10) / 10));
+                          setQuickC(String(Math.round(aiBaseMacros.carbs * ratio * 10) / 10));
+                          setQuickF(String(Math.round(aiBaseMacros.fat * ratio * 10) / 10));
+                        }
+                      }}
                       className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
                     />
                   </div>
