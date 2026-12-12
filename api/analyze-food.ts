@@ -5,6 +5,7 @@ interface ApiRequest {
   body?: {
     imageBase64?: unknown;
     mimeType?: unknown;
+    textQuery?: unknown;
   };
 }
 
@@ -53,6 +54,24 @@ Quy tắc:
 - Tất cả các số (grams, calories, protein_g, carbs_g, fat_g) phải là số >= 0, làm tròn hợp lý.
 - Chỉ trả về JSON hợp lệ, không kèm markdown hay giải thích.`;
 
+const TEXT_PROMPT = `Bạn là chuyên gia dinh dưỡng AI am hiểu ẩm thực Việt Nam và thực phẩm thể hình (gym). Hãy phân tích mô tả món ăn hoặc đồ uống dưới đây và trả về đúng 1 JSON object duy nhất với các trường:
+{
+  "food_name": string,
+  "grams": number,
+  "calories": number,
+  "protein_g": number,
+  "carbs_g": number,
+  "fat_g": number
+}
+
+Quy tắc ước lượng:
+- Hiểu rõ các đơn vị phổ biến như cc, ml, g, tô, ly, chén, muỗng, quả, miếng...
+- Với chất lỏng dùng đơn vị cc hoặc ml: quy đổi 1cc = 1g, 1ml = 1g cho trường grams.
+- Nếu người dùng không ghi rõ khối lượng, hãy ước lượng khẩu phần tiêu chuẩn phổ biến tại Việt Nam (ví dụ 1 tô phở ~ 500g, 1 ly sữa tươi ~ 220g, 1 chén cơm ~ 150g).
+- Đặt food_name bằng tiếng Việt tự nhiên, ngắn gọn, thể hiện đúng món ăn/đồ uống và khẩu phần nếu phù hợp.
+- Tất cả các số (grams, calories, protein_g, carbs_g, fat_g) phải là số >= 0, làm tròn hợp lý.
+- Chỉ trả về JSON hợp lệ, không kèm markdown hay giải thích.`;
+
 function toNonNegativeNumber(value: unknown): number {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num) || num < 0) return 0;
@@ -71,33 +90,37 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     return;
   }
 
+  const textQuery = typeof req.body?.textQuery === 'string' ? req.body.textQuery.trim() : '';
   const imageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
   const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : '';
 
-  if (!imageBase64 || !mimeType) {
-    res.status(400).json({ error: 'Thiếu imageBase64 hoặc mimeType.' });
+  if (!textQuery && (!imageBase64 || !mimeType)) {
+    res.status(400).json({ error: 'Thiếu textQuery hoặc cặp imageBase64 và mimeType.' });
     return;
   }
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
+    const endpoint = textQuery
+      ? `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`
+      : `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`;
+
+    const parts = textQuery
+      ? [{ text: `${TEXT_PROMPT}\n\nMô tả món ăn/đồ uống: ${textQuery}` }]
+      : [
+          { text: PROMPT },
+          {
+            inlineData: {
+              mimeType,
+              data: imageBase64,
+            },
+          },
+        ];
+
     const geminiRes = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: PROMPT },
-              {
-                inlineData: {
-                  mimeType,
-                  data: imageBase64,
-                },
-              },
-            ],
-          },
-        ],
+        contents: [{ parts }],
         generationConfig: {
           responseMimeType: 'application/json',
         },

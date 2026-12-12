@@ -11,11 +11,14 @@ import {
   Utensils,
   Camera,
   Loader2,
+  Sparkles,
 } from 'lucide-react';
 import { useAppStore } from '../stores/useAppStore';
 import { SEED_FOODS } from '../data/seedFoods';
 import { FoodItem, MealType } from '../types/database';
 import { resizeImageToBase64 } from '../utils/imageResize';
+
+const CUSTOM_FOODS_STORAGE_KEY = 'ironlog_custom_foods';
 
 const MEAL_SECTIONS: { type: MealType; label: string }[] = [
   { type: 'breakfast', label: 'Sáng' },
@@ -95,6 +98,19 @@ export function NutritionPage() {
   const [quickP, setQuickP] = useState('');
   const [quickC, setQuickC] = useState('');
   const [quickF, setQuickF] = useState('');
+  const [saveToLibrary, setSaveToLibrary] = useState(false);
+
+  // Custom foods persisted in localStorage
+  const [customFoods, setCustomFoods] = useState<FoodItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_FOODS_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   // AI photo analysis state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,11 +134,21 @@ export function NutritionPage() {
     );
   }, [dayLogs]);
 
+  const customFoodIds = useMemo(
+    () => new Set(customFoods.map((f) => f.id)),
+    [customFoods]
+  );
+
+  const allFoods = useMemo(
+    () => [...customFoods, ...SEED_FOODS],
+    [customFoods]
+  );
+
   const filteredFoods = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return SEED_FOODS;
-    return SEED_FOODS.filter((f) => f.name.toLowerCase().includes(q));
-  }, [searchQuery]);
+    if (!q) return allFoods;
+    return allFoods.filter((f) => f.name.toLowerCase().includes(q));
+  }, [searchQuery, allFoods]);
 
   const openTargetModal = () => {
     setTargetCal(String(nutritionTarget.calories));
@@ -191,6 +217,7 @@ export function NutritionPage() {
     setQuickP('');
     setQuickC('');
     setQuickF('');
+    setSaveToLibrary(false);
     setAiLoading(false);
     setAiError(null);
   };
@@ -212,19 +239,87 @@ export function NutritionPage() {
     setAddMealType(null);
   };
 
+  const persistCustomFoods = (next: FoodItem[]) => {
+    setCustomFoods(next);
+    try {
+      localStorage.setItem(CUSTOM_FOODS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleDeleteCustomFood = (id: string) => {
+    persistCustomFoods(customFoods.filter((f) => f.id !== id));
+    if (selectedFood?.id === id) {
+      setSelectedFood(null);
+    }
+  };
+
   const handleQuickAdd = async () => {
     if (!addMealType || !quickName.trim()) return;
+    const grams = Math.max(1, Math.round(Number(quickGrams) || 100));
+    const calories = Math.max(0, Math.round(Number(quickCal) || 0));
+    const protein = Math.max(0, Math.round((Number(quickP) || 0) * 10) / 10);
+    const carbs = Math.max(0, Math.round((Number(quickC) || 0) * 10) / 10);
+    const fat = Math.max(0, Math.round((Number(quickF) || 0) * 10) / 10);
+
     await addNutritionLog({
       logged_at: selectedDate,
       meal_type: addMealType,
       food_name: quickName.trim(),
-      grams: Math.max(1, Math.round(Number(quickGrams) || 100)),
-      calories: Math.max(0, Math.round(Number(quickCal) || 0)),
-      protein_g: Math.max(0, Math.round((Number(quickP) || 0) * 10) / 10),
-      carbs_g: Math.max(0, Math.round((Number(quickC) || 0) * 10) / 10),
-      fat_g: Math.max(0, Math.round((Number(quickF) || 0) * 10) / 10),
+      grams,
+      calories,
+      protein_g: protein,
+      carbs_g: carbs,
+      fat_g: fat,
     });
+
+    if (saveToLibrary && grams > 0) {
+      const normalize = (val: number) => Math.round(((val * 100) / grams) * 10) / 10;
+      const newFood: FoodItem = {
+        id: `custom-${Date.now()}`,
+        name: quickName.trim(),
+        calories_per_100g: normalize(calories),
+        protein_per_100g: normalize(protein),
+        carbs_per_100g: normalize(carbs),
+        fat_per_100g: normalize(fat),
+      };
+      persistCustomFoods([newFood, ...customFoods]);
+    }
+
     setAddMealType(null);
+  };
+
+  const handleAiTextEstimate = async () => {
+    if (!quickName.trim() || aiLoading) return;
+    setAiError(null);
+    setAiLoading(true);
+    try {
+      const res = await fetch('/api/analyze-food', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ textQuery: quickName.trim() }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Không thể ước lượng món ăn');
+      }
+
+      setQuickName(String(data.food_name ?? quickName.trim()));
+      setQuickGrams(String(data.grams ?? 100));
+      setQuickCal(String(data.calories ?? 0));
+      setQuickP(String(data.protein_g ?? 0));
+      setQuickC(String(data.carbs_g ?? 0));
+      setQuickF(String(data.fat_g ?? 0));
+      setSaveToLibrary(true);
+    } catch (err) {
+      setAiError(
+        err instanceof Error ? err.message : 'Không thể ước lượng món ăn. Vui lòng thử lại.'
+      );
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   const handleAiPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -253,6 +348,7 @@ export function NutritionPage() {
       setQuickP(String(data.protein_g ?? 0));
       setQuickC(String(data.carbs_g ?? 0));
       setQuickF(String(data.fat_g ?? 0));
+      setSaveToLibrary(true);
       setAddTab('quick');
     } catch (err) {
       setAiError(
@@ -771,20 +867,46 @@ export function NutritionPage() {
                   </div>
                 ) : (
                   <div className="space-y-1.5 max-h-64 overflow-y-auto">
-                    {filteredFoods.map((food) => (
-                      <button
-                        key={food.id}
-                        type="button"
-                        onClick={() => setSelectedFood(food)}
-                        className="w-full text-left bg-zinc-950 hover:bg-zinc-800/80 border border-zinc-800/80 rounded-xl p-2.5 transition"
-                      >
-                        <div className="text-xs font-bold text-white">{food.name}</div>
-                        <div className="text-[11px] text-zinc-400">
-                          100g: {food.calories_per_100g} kcal · P:{food.protein_per_100g}g C:
-                          {food.carbs_per_100g}g F:{food.fat_per_100g}g
+                    {filteredFoods.map((food) => {
+                      const isCustom = customFoodIds.has(food.id);
+                      return (
+                        <div
+                          key={food.id}
+                          className="flex items-center gap-2 bg-zinc-950 hover:bg-zinc-800/80 border border-zinc-800/80 rounded-xl p-2.5 transition"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedFood(food)}
+                            className="flex-1 text-left min-w-0"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-white truncate">
+                                {food.name}
+                              </span>
+                              {isCustom && (
+                                <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-medium">
+                                  Tự tạo
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-zinc-400">
+                              100g: {food.calories_per_100g} kcal · P:{food.protein_per_100g}g C:
+                              {food.carbs_per_100g}g F:{food.fat_per_100g}g
+                            </div>
+                          </button>
+                          {isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomFood(food.id)}
+                              title="Xóa món tự tạo"
+                              className="shrink-0 p-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -792,13 +914,28 @@ export function NutritionPage() {
               <div className="space-y-3">
                 <div>
                   <label className="text-xs text-zinc-400 block mb-1">Tên món</label>
-                  <input
-                    type="text"
-                    value={quickName}
-                    onChange={(e) => setQuickName(e.target.value)}
-                    placeholder="VD: Cơm tấm sườn"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={quickName}
+                      onChange={(e) => setQuickName(e.target.value)}
+                      placeholder="VD: Cơm tấm sườn"
+                      className="flex-1 min-w-0 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAiTextEstimate()}
+                      disabled={!quickName.trim() || aiLoading}
+                      className="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-semibold disabled:opacity-50 transition"
+                    >
+                      {aiLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      AI Ước lượng
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
@@ -847,6 +984,15 @@ export function NutritionPage() {
                     />
                   </div>
                 </div>
+                <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={saveToLibrary}
+                    onChange={(e) => setSaveToLibrary(e.target.checked)}
+                    className="rounded border-zinc-700 bg-zinc-950 text-blue-600 focus:ring-blue-500"
+                  />
+                  Lưu vào thư viện (quy đổi 100g)
+                </label>
                 <button
                   type="button"
                   onClick={() => void handleQuickAdd()}
