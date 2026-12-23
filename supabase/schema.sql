@@ -162,8 +162,13 @@ create table if not exists public.nutrition_targets (
   protein_g numeric(6, 1) not null default 150,
   carbs_g numeric(6, 1) not null default 200,
   fat_g numeric(6, 1) not null default 65,
+  tdee_calories numeric(7, 1),
+  goal_type text check (goal_type in ('cut', 'maintain', 'bulk')),
   updated_at timestamptz not null default now()
 );
+
+alter table public.nutrition_targets add column if not exists tdee_calories numeric(7, 1);
+alter table public.nutrition_targets add column if not exists goal_type text check (goal_type in ('cut', 'maintain', 'bulk'));
 
 alter table public.nutrition_targets enable row level security;
 

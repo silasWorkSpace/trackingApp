@@ -12,11 +12,18 @@ import {
   Camera,
   Loader2,
   Sparkles,
+  TrendingDown,
 } from 'lucide-react';
 import { useAppStore } from '../stores/useAppStore';
 import { SEED_FOODS } from '../data/seedFoods';
-import { FoodItem, MealType } from '../types/database';
+import { FoodItem, MealType, NutritionGoalType } from '../types/database';
 import { resizeImageToBase64 } from '../utils/imageResize';
+import {
+  toLocalDateStr,
+  shiftDateStr,
+  evaluateCalorieDayStatus,
+  getGoalLabel,
+} from '../utils/nutrition';
 
 const CUSTOM_FOODS_STORAGE_KEY = 'ironlog_custom_foods';
 
@@ -35,19 +42,6 @@ const ACTIVITY_LEVELS = [
   { value: 1.9, label: 'Rất nặng (VĐV / lao động nặng)' },
 ];
 
-function toLocalDateStr(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function shiftDateStr(dateStr: string, deltaDays: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(y, m - 1, d + deltaDays);
-  return toLocalDateStr(dt);
-}
-
 function formatDisplayDate(dateStr: string, todayStr: string): string {
   if (dateStr === todayStr) return 'Hôm nay';
   if (dateStr === shiftDateStr(todayStr, -1)) return 'Hôm qua';
@@ -56,7 +50,17 @@ function formatDisplayDate(dateStr: string, todayStr: string): string {
   return `${d}/${m}/${y}`;
 }
 
-export function NutritionPage() {
+function getGoalBadgeText(goalType: NutritionGoalType, offset: number): string {
+  if (goalType === 'maintain') return 'Maintain';
+  const sign = offset > 0 ? '+' : '';
+  return `${goalType === 'cut' ? 'Cut' : 'Bulk'} ${sign}${offset}`;
+}
+
+interface NutritionPageProps {
+  onOpenDeficitChart?: () => void;
+}
+
+export function NutritionPage({ onOpenDeficitChart }: NutritionPageProps = {}) {
   const {
     nutritionTarget,
     nutritionLogs,
@@ -72,6 +76,12 @@ export function NutritionPage() {
   const [targetModalOpen, setTargetModalOpen] = useState(false);
   const [showTdeeCalc, setShowTdeeCalc] = useState(false);
   const [targetCal, setTargetCal] = useState(String(nutritionTarget.calories));
+  const [targetTdee, setTargetTdee] = useState(
+    String(nutritionTarget.tdee_calories || nutritionTarget.calories)
+  );
+  const [targetGoal, setTargetGoal] = useState<NutritionGoalType>(
+    nutritionTarget.goal_type || 'maintain'
+  );
   const [targetP, setTargetP] = useState(String(nutritionTarget.protein_g));
   const [targetC, setTargetC] = useState(String(nutritionTarget.carbs_g));
   const [targetF, setTargetF] = useState(String(nutritionTarget.fat_g));
@@ -159,6 +169,8 @@ export function NutritionPage() {
 
   const openTargetModal = () => {
     setTargetCal(String(nutritionTarget.calories));
+    setTargetTdee(String(nutritionTarget.tdee_calories || nutritionTarget.calories));
+    setTargetGoal(nutritionTarget.goal_type || 'maintain');
     setTargetP(String(nutritionTarget.protein_g));
     setTargetC(String(nutritionTarget.carbs_g));
     setTargetF(String(nutritionTarget.fat_g));
@@ -177,7 +189,7 @@ export function NutritionPage() {
         ? 10 * w + 6.25 * h - 5 * a + 5
         : 10 * w + 6.25 * h - 5 * a - 161;
 
-    const tdee = bmr * activity;
+    const tdee = Math.round(bmr * activity);
     const goalOffset = goal === 'cut' ? -500 : goal === 'bulk' ? 300 : 0;
     const calories = Math.max(1200, Math.round(tdee + goalOffset));
 
@@ -187,27 +199,37 @@ export function NutritionPage() {
     const remainingCal = Math.max(0, calories - protein * 4 - fat * 9);
     const carbs = Math.round(remainingCal / 4);
 
+    setTargetTdee(String(tdee));
+    setTargetGoal(goal);
     setTargetCal(String(calories));
     setTargetP(String(protein));
     setTargetC(String(carbs));
     setTargetF(String(fat));
-    try {
-      localStorage.setItem(
-        'ironlog_tdee_meta',
-        JSON.stringify({ tdee: Math.round(tdee), goal }),
-      );
-    } catch {
-      // Ignore storage errors
-    }
     setShowTdeeCalc(false);
   };
 
+  const handleSelectGoal = (nextGoal: NutritionGoalType) => {
+    setTargetGoal(nextGoal);
+    const baseTdee = Math.max(1200, Math.round(Number(targetTdee) || nutritionTarget.calories));
+    const offset = nextGoal === 'cut' ? -500 : nextGoal === 'bulk' ? 300 : 0;
+    setTargetCal(String(Math.max(1200, baseTdee + offset)));
+  };
+
+  const handleApplyQuickOffset = (offset: number) => {
+    const baseTdee = Math.max(1200, Math.round(Number(targetTdee) || nutritionTarget.calories));
+    setTargetCal(String(Math.max(1200, baseTdee + offset)));
+  };
+
   const handleSaveTarget = async () => {
+    const savedCal = Math.max(0, Math.round(Number(targetCal) || 2000));
+    const savedTdee = Math.max(0, Math.round(Number(targetTdee) || savedCal));
     await saveNutritionTarget({
-      calories: Math.max(0, Math.round(Number(targetCal) || 2000)),
+      calories: savedCal,
       protein_g: Math.max(0, Math.round(Number(targetP) || 150)),
       carbs_g: Math.max(0, Math.round(Number(targetC) || 200)),
       fat_g: Math.max(0, Math.round(Number(targetF) || 65)),
+      tdee_calories: savedTdee,
+      goal_type: targetGoal,
     });
     setTargetModalOpen(false);
   };
@@ -384,6 +406,28 @@ export function NutritionPage() {
       ? Math.min(100, Math.round((totals.calories / nutritionTarget.calories) * 100))
       : 0;
 
+  const activeTdee = Math.round(nutritionTarget.tdee_calories || nutritionTarget.calories);
+  const activeGoal: NutritionGoalType = nutritionTarget.goal_type || 'maintain';
+  const activeGoalOffset = Math.round(nutritionTarget.calories - activeTdee);
+  const dayEvaluation = evaluateCalorieDayStatus(
+    totals.calories,
+    activeTdee,
+    nutritionTarget.calories,
+    activeGoal
+  );
+  const isTodaySelected = selectedDate === todayStr;
+  const balanceText =
+    dayEvaluation.balance < 0
+      ? `${dayEvaluation.balance} kcal Deficit`
+      : dayEvaluation.balance > 0
+      ? `+${dayEvaluation.balance} kcal Surplus`
+      : '0 kcal Maintain';
+  const statusPillText = isTodaySelected
+    ? 'Đang ghi nhận'
+    : dayEvaluation.status === 'on_track'
+    ? 'Đạt mục tiêu'
+    : `Lệch ${dayEvaluation.deviation > 0 ? '+' : ''}${dayEvaluation.deviation}`;
+
   return (
     <div className="space-y-4 pb-6">
       {/* Header & Date Switcher */}
@@ -509,6 +553,57 @@ export function NutritionPage() {
               </div>
             );
           })}
+        </div>
+
+        {/* So với TDEE Strip */}
+        <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[11px] font-semibold text-zinc-400">So với TDEE</span>
+              <span className="text-[11px] font-bold text-zinc-200">{activeTdee} kcal</span>
+              <span className="px-1.5 py-0.5 rounded-md bg-zinc-800 text-[10px] font-bold text-zinc-300">
+                {getGoalBadgeText(activeGoal, activeGoalOffset)}
+              </span>
+            </div>
+            {onOpenDeficitChart && (
+              <button
+                type="button"
+                onClick={onOpenDeficitChart}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300 transition shrink-0"
+              >
+                <TrendingDown className="w-3.5 h-3.5" />
+                Biểu đồ
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={`text-xs font-extrabold ${
+                dayEvaluation.balance < 0
+                  ? 'text-emerald-400'
+                  : dayEvaluation.balance > 0
+                  ? 'text-amber-400'
+                  : 'text-zinc-300'
+              }`}
+              title={getGoalLabel(activeGoal)}
+            >
+              {balanceText}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                isTodaySelected
+                  ? 'bg-zinc-800 text-zinc-300'
+                  : dayEvaluation.status === 'on_track'
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : dayEvaluation.status === 'slight'
+                  ? 'bg-amber-500/15 text-amber-400'
+                  : 'bg-rose-500/15 text-rose-400'
+              }`}
+            >
+              {statusPillText}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -699,42 +794,111 @@ export function NutritionPage() {
             )}
 
             {/* Manual Inputs */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-3">
               <div>
-                <label className="text-xs text-zinc-400 block mb-1">Calories (kcal)</label>
+                <label className="text-xs text-zinc-400 block mb-1">TDEE (kcal)</label>
                 <input
                   type="number"
-                  value={targetCal}
-                  onChange={(e) => setTargetCal(e.target.value)}
+                  value={targetTdee}
+                  onChange={(e) => setTargetTdee(e.target.value)}
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
                 />
               </div>
+
               <div>
-                <label className="text-xs text-zinc-400 block mb-1">Protein (g)</label>
-                <input
-                  type="number"
-                  value={targetP}
-                  onChange={(e) => setTargetP(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
-                />
+                <label className="text-xs text-zinc-400 block mb-1">Mục tiêu cân nặng</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'cut', label: 'Cut' },
+                      { id: 'maintain', label: 'Maintain' },
+                      { id: 'bulk', label: 'Bulk' },
+                    ] as const
+                  ).map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => handleSelectGoal(g.id)}
+                      className={`py-1.5 rounded-xl text-xs font-bold border transition ${
+                        targetGoal === g.id
+                          ? 'bg-blue-600/20 border-blue-500 text-blue-400'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div>
-                <label className="text-xs text-zinc-400 block mb-1">Carbs (g)</label>
-                <input
-                  type="number"
-                  value={targetC}
-                  onChange={(e) => setTargetC(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
-                />
-              </div>
-              <div>
-                <label className="text-xs text-zinc-400 block mb-1">Fat (g)</label>
-                <input
-                  type="number"
-                  value={targetF}
-                  onChange={(e) => setTargetF(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
-                />
+
+              {(targetGoal === 'cut' || targetGoal === 'bulk') && (
+                <div>
+                  <label className="text-[11px] text-zinc-400 block mb-1">
+                    {targetGoal === 'cut' ? 'Tốc độ giảm (so với TDEE)' : 'Tốc độ tăng (so với TDEE)'}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(targetGoal === 'cut' ? [-250, -500, -750] : [200, 300, 500]).map((offset) => {
+                      const baseTdee = Math.max(
+                        1200,
+                        Math.round(Number(targetTdee) || nutritionTarget.calories)
+                      );
+                      const isActive = Math.round(Number(targetCal) || 0) === Math.max(1200, baseTdee + offset);
+                      return (
+                        <button
+                          key={offset}
+                          type="button"
+                          onClick={() => handleApplyQuickOffset(offset)}
+                          className={`py-1.5 rounded-lg text-xs font-bold border transition ${
+                            isActive
+                              ? 'bg-emerald-600/20 border-emerald-500 text-emerald-400'
+                              : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+                          }`}
+                        >
+                          {offset > 0 ? `+${offset}` : offset} kcal
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-zinc-400 block mb-1">Calories (kcal)</label>
+                  <input
+                    type="number"
+                    value={targetCal}
+                    onChange={(e) => setTargetCal(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-zinc-400 block mb-1">Protein (g)</label>
+                  <input
+                    type="number"
+                    value={targetP}
+                    onChange={(e) => setTargetP(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-zinc-400 block mb-1">Carbs (g)</label>
+                  <input
+                    type="number"
+                    value={targetC}
+                    onChange={(e) => setTargetC(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-zinc-400 block mb-1">Fat (g)</label>
+                  <input
+                    type="number"
+                    value={targetF}
+                    onChange={(e) => setTargetF(e.target.value)}
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
               </div>
             </div>
 

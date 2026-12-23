@@ -157,12 +157,16 @@ export interface OverloadSuggestion {
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 
+export type NutritionGoalType = 'cut' | 'maintain' | 'bulk';
+
 export interface NutritionTarget {
   user_id: string;
   calories: number;
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+  tdee_calories?: number;
+  goal_type?: NutritionGoalType;
   updated_at?: string;
 }
 

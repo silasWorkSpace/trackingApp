@@ -38,6 +38,37 @@ const CACHE_KEYS = {
   NUTRITION_LOGS: 'nutrition_logs',
 };
 
+const TDEE_META_STORAGE_KEY = 'ironlog_tdee_meta';
+
+function mergeTdeeMetaFromStorage(target: NutritionTarget | null): NutritionTarget | null {
+  if (!target) return null;
+  if (target.tdee_calories !== undefined && target.goal_type !== undefined) {
+    return target;
+  }
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(TDEE_META_STORAGE_KEY) : null;
+    if (!raw) return target;
+    const parsed = JSON.parse(raw) as { tdee?: number; goal?: NutritionTarget['goal_type'] };
+    return {
+      ...target,
+      tdee_calories:
+        target.tdee_calories !== undefined
+          ? target.tdee_calories
+          : typeof parsed.tdee === 'number' && Number.isFinite(parsed.tdee)
+            ? parsed.tdee
+            : undefined,
+      goal_type:
+        target.goal_type !== undefined
+          ? target.goal_type
+          : parsed.goal === 'cut' || parsed.goal === 'maintain' || parsed.goal === 'bulk'
+            ? parsed.goal
+            : undefined,
+    };
+  } catch {
+    return target;
+  }
+}
+
 async function executeMutationOnSupabase(
   mutation: PendingMutation,
   userId: string,
@@ -183,18 +214,36 @@ async function executeMutationOnSupabase(
 
     case 'UPSERT_NUTRITION_TARGET': {
       const t = mutation.payload;
-      const { error } = await supabase.from('nutrition_targets').upsert(
-        {
-          user_id: userId,
-          calories: t.calories,
-          protein_g: t.protein_g,
-          carbs_g: t.carbs_g,
-          fat_g: t.fat_g,
-          updated_at: t.updated_at,
-        },
-        { onConflict: 'user_id' },
-      );
-      if (error) throw error;
+      const legacyPayload = {
+        user_id: userId,
+        calories: t.calories,
+        protein_g: t.protein_g,
+        carbs_g: t.carbs_g,
+        fat_g: t.fat_g,
+        updated_at: t.updated_at,
+      };
+      const extendedPayload = {
+        ...legacyPayload,
+        ...(t.tdee_calories !== undefined ? { tdee_calories: t.tdee_calories } : {}),
+        ...(t.goal_type !== undefined ? { goal_type: t.goal_type } : {}),
+      };
+      const { error } = await supabase
+        .from('nutrition_targets')
+        .upsert(extendedPayload, { onConflict: 'user_id' });
+      if (error) {
+        const msg = `${error.code ?? ''} ${error.message ?? ''}`;
+        const isMissingTdeeCol =
+          (error.code === 'PGRST204' || /column|schema cache/i.test(msg)) &&
+          /tdee_calories|goal_type/i.test(msg);
+        if (isMissingTdeeCol) {
+          const { error: legacyErr } = await supabase
+            .from('nutrition_targets')
+            .upsert(legacyPayload, { onConflict: 'user_id' });
+          if (legacyErr) throw legacyErr;
+        } else {
+          throw error;
+        }
+      }
       break;
     }
 
@@ -265,7 +314,9 @@ export async function loadHydratedData(userId: string | null): Promise<HydratedD
   const cachedRoutines = (await getLocalCache<Routine[]>(CACHE_KEYS.ROUTINES)) ?? [];
   const cachedWorkouts = (await getLocalCache<WorkoutRecord[]>(CACHE_KEYS.WORKOUTS)) ?? [];
   const cachedBodyWeights = (await getLocalCache<BodyWeightRecord[]>(CACHE_KEYS.BODY_WEIGHTS)) ?? [];
-  const cachedNutritionTarget = await getLocalCache<NutritionTarget>(CACHE_KEYS.NUTRITION_TARGET);
+  const cachedNutritionTarget = mergeTdeeMetaFromStorage(
+    await getLocalCache<NutritionTarget>(CACHE_KEYS.NUTRITION_TARGET),
+  );
   const cachedNutritionLogs = (await getLocalCache<NutritionLog[]>(CACHE_KEYS.NUTRITION_LOGS)) ?? [];
 
   if (!userId || !isSupabaseConfigured || !navigator.onLine) {
@@ -334,7 +385,9 @@ export async function loadHydratedData(userId: string | null): Promise<HydratedD
     );
 
     const bodyWeights = (bwRes.data ?? []) as BodyWeightRecord[];
-    const nutritionTarget = (nutTargetRes.data as NutritionTarget | null) ?? cachedNutritionTarget;
+    const nutritionTarget = mergeTdeeMetaFromStorage(
+      (nutTargetRes.data as NutritionTarget | null) ?? cachedNutritionTarget,
+    );
     const nutritionLogs = (nutLogsRes.data ?? []) as NutritionLog[];
 
     await Promise.all([

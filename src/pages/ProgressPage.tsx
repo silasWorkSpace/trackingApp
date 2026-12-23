@@ -4,6 +4,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   Line,
   LineChart,
   ReferenceLine,
@@ -15,22 +16,105 @@ import {
 import { Flame, Scale, TrendingUp, Trophy } from 'lucide-react';
 import { useAppStore } from '../stores/useAppStore';
 import {
+  buildDeficitSeries,
+  getGoalLabel,
+  toLocalDateStr,
+  type DeficitSeriesDay,
+} from '../utils/nutrition';
+import {
   calculateEstimated1RM,
   displayWeight,
   parseInputToKg,
 } from '../utils/progression';
 
-export function ProgressPage() {
+type ProgressSubTab = 'exercise' | 'weight' | 'deficit';
+
+interface ProgressPageProps {
+  subTab?: ProgressSubTab;
+  onSubTabChange?: (tab: ProgressSubTab) => void;
+}
+
+const STATUS_COLOR_MAP: Record<DeficitSeriesDay['status'], string> = {
+  on_track: '#10b981',
+  slight: '#f59e0b',
+  off_track: '#ef4444',
+  missing: '#3f3f46',
+};
+
+function DeficitTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{ payload: DeficitSeriesDay }>;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const d = payload[0].payload;
+  return (
+    <div className="bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-xs shadow-xl space-y-1">
+      <div className="flex items-center justify-between gap-3 font-bold text-white">
+        <span>{d.label}</span>
+        {d.isToday && (
+          <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-semibold">
+            Hôm nay
+          </span>
+        )}
+      </div>
+      {d.intake === null || d.balance === null ? (
+        <div className="text-zinc-500">Chưa có dữ liệu</div>
+      ) : (
+        <>
+          <div className="flex justify-between gap-4 text-zinc-300">
+            <span>Đã ăn</span>
+            <span className="font-semibold tabular-nums text-white">{d.intake} kcal</span>
+          </div>
+          <div className="flex justify-between gap-4 text-zinc-400">
+            <span>TDEE</span>
+            <span className="tabular-nums">{Math.round(d.tdee)} kcal</span>
+          </div>
+          <div className="flex justify-between gap-4 text-zinc-400">
+            <span>Mục tiêu</span>
+            <span className="tabular-nums">{Math.round(d.targetCalories)} kcal</span>
+          </div>
+          <div className="flex justify-between gap-4 text-zinc-300 border-t border-zinc-800 pt-1">
+            <span>Chênh lệch</span>
+            <span
+              className={`font-bold tabular-nums ${
+                d.balance <= 0 ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              {d.balance > 0 ? '+' : ''}
+              {d.balance} kcal
+            </span>
+          </div>
+          <div className="text-[11px] font-semibold" style={{ color: STATUS_COLOR_MAP[d.status] }}>
+            {d.statusLabel}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ProgressPage({ subTab: controlledSubTab, onSubTabChange }: ProgressPageProps = {}) {
   const { workouts, exercises, bodyWeights, nutritionLogs, nutritionTarget, unit, logBodyWeight } =
     useAppStore();
-  const [subTab, setSubTab] = useState<'exercise' | 'weight' | 'deficit'>('exercise');
+  const [internalSubTab, setInternalSubTab] = useState<ProgressSubTab>('exercise');
+  const subTab = controlledSubTab ?? internalSubTab;
+  const setSubTab = (tab: ProgressSubTab) => {
+    setInternalSubTab(tab);
+    onSubTabChange?.(tab);
+  };
   const [selectedExId, setSelectedExId] = useState<string>(
     exercises[0]?.id ?? 'barbell-bench-press',
   );
   const [metric, setMetric] = useState<'maxWeight' | 'e1rm' | 'volume'>('maxWeight');
+  const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(14);
+  const [includeToday, setIncludeToday] = useState(false);
+  const [deficitChartMode, setDeficitChartMode] = useState<'balance' | 'intake'>('balance');
 
   // Body weight form state
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = toLocalDateStr(new Date());
   const [bwDate, setBwDate] = useState(todayStr);
   const [bwInput, setBwInput] = useState('');
   const [bwSavedMsg, setBwSavedMsg] = useState(false);
@@ -89,55 +173,28 @@ export function ProgressPage() {
   }, [bodyWeights, unit]);
 
   const tdeeMeta = useMemo(() => {
-    try {
-      const raw = localStorage.getItem('ironlog_tdee_meta');
-      if (raw) {
-        const parsed = JSON.parse(raw) as { tdee?: number; goal?: 'cut' | 'maintain' | 'bulk' };
-        if (parsed.tdee && parsed.tdee > 0) {
-          return {
-            tdee: parsed.tdee,
-            goal: parsed.goal ?? 'maintain',
-          };
-        }
-      }
-    } catch {
-      // Ignore
-    }
+    const goal = nutritionTarget.goal_type ?? 'maintain';
+    const tdee = nutritionTarget.tdee_calories ?? nutritionTarget.calories;
     return {
-      tdee: nutritionTarget.calories,
-      goal: 'maintain' as const,
+      tdee: Math.round(tdee),
+      goal,
+      targetCalories: Math.round(nutritionTarget.calories),
     };
-  }, [nutritionTarget.calories]);
+  }, [nutritionTarget]);
 
-  const deficitChartData = useMemo(() => {
-    const byDate = new Map<string, number>();
-    for (const log of nutritionLogs) {
-      byDate.set(log.logged_at, (byDate.get(log.logged_at) ?? 0) + Number(log.calories || 0));
-    }
-    return Array.from(byDate.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-14)
-      .map(([dateStr, intake]) => {
-        const roundedIntake = Math.round(intake);
-        const deficit = tdeeMeta.tdee - roundedIntake; // >0 = deficit (thâm hụt), <0 = surplus (dư)
-        return {
-          date: dateStr.slice(5).split('-').reverse().join('/'),
-          intake: roundedIntake,
-          tdee: tdeeMeta.tdee,
-          deficit,
-        };
-      });
-  }, [nutritionLogs, tdeeMeta.tdee]);
+  const deficitSeries = useMemo(() => {
+    return buildDeficitSeries({
+      logs: nutritionLogs,
+      target: nutritionTarget,
+      bodyWeights,
+      rangeDays,
+      includeToday,
+      todayStr,
+    });
+  }, [nutritionLogs, nutritionTarget, bodyWeights, rangeDays, includeToday, todayStr]);
 
-  const deficitSummary = useMemo(() => {
-    if (deficitChartData.length === 0) return null;
-    const totalDeficit = deficitChartData.reduce((acc, d) => acc + d.deficit, 0);
-    const avgIntake = Math.round(
-      deficitChartData.reduce((acc, d) => acc + d.intake, 0) / deficitChartData.length,
-    );
-    const estWeightChangeKg = Math.round((-totalDeficit / 7700) * 100) / 100;
-    return { totalDeficit, avgIntake, estWeightChangeKg };
-  }, [deficitChartData]);
+  const targetOffset = tdeeMeta.targetCalories - tdeeMeta.tdee;
+  const displayDaysReversed = useMemo(() => [...deficitSeries.days].reverse(), [deficitSeries.days]);
 
   const handleLogWeight = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -374,17 +431,42 @@ export function ProgressPage() {
         </div>
       ) : (
         <div className="space-y-4">
+          {/* Range filter + Include Today toggle */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex gap-1 bg-zinc-900 p-1 rounded-xl border border-zinc-800">
+              {([7, 14, 30] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRangeDays(r)}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition ${
+                    rangeDays === r
+                      ? 'bg-blue-600 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {r} ngày
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-1.5 text-[11px] text-zinc-300 font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeToday}
+                onChange={(e) => setIncludeToday(e.target.checked)}
+                className="accent-blue-500 rounded"
+              />
+              Tính cả hôm nay
+            </label>
+          </div>
+
           {/* TDEE & Goal Banner */}
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex items-center justify-between">
             <div>
               <div className="text-[11px] uppercase tracking-wider text-zinc-500">
                 TDEE ước tính ·{' '}
                 <span className="text-blue-400 font-semibold">
-                  {tdeeMeta.goal === 'cut'
-                    ? 'Cutting'
-                    : tdeeMeta.goal === 'bulk'
-                      ? 'Bulking'
-                      : 'Maintain'}
+                  {getGoalLabel(tdeeMeta.goal)}
                 </span>
               </div>
               <div className="text-lg font-extrabold text-white tabular-nums mt-0.5">
@@ -394,90 +476,197 @@ export function ProgressPage() {
             <div className="text-right">
               <div className="text-[11px] text-zinc-500">Mục tiêu</div>
               <div className="text-sm font-bold text-emerald-400 tabular-nums">
-                {nutritionTarget.calories} kcal
+                {tdeeMeta.targetCalories} kcal
               </div>
             </div>
           </div>
 
           {/* Summary Cards */}
-          {deficitSummary && (
-            <div className="grid grid-cols-3 gap-2">
-              <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 text-center">
-                <div className="text-[10px] text-zinc-500 uppercase">TB Nạp/ngày</div>
-                <div className="text-sm font-bold text-white mt-0.5 tabular-nums">
-                  {deficitSummary.avgIntake}
-                </div>
-              </div>
-              <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 text-center">
-                <div className="text-[10px] text-zinc-500 uppercase">
-                  {deficitSummary.totalDeficit >= 0 ? 'Tổng Deficit' : 'Tổng Surplus'}
-                </div>
-                <div
-                  className={`text-sm font-bold mt-0.5 tabular-nums ${
-                    deficitSummary.totalDeficit >= 0 ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
-                  {deficitSummary.totalDeficit >= 0 ? '-' : '+'}
-                  {Math.abs(deficitSummary.totalDeficit)}
-                </div>
-              </div>
-              <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 text-center">
-                <div className="text-[10px] text-zinc-500 uppercase">Ước tính cân</div>
-                <div
-                  className={`text-sm font-bold mt-0.5 tabular-nums ${
-                    deficitSummary.estWeightChangeKg <= 0 ? 'text-emerald-400' : 'text-amber-400'
-                  }`}
-                >
-                  {deficitSummary.estWeightChangeKg > 0 ? '+' : ''}
-                  {deficitSummary.estWeightChangeKg} kg
-                </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
+              <div className="text-[10px] text-zinc-500 uppercase">TB Nạp/ngày</div>
+              <div className="text-base font-bold text-white mt-0.5 tabular-nums">
+                {deficitSeries.summary.avgIntake !== null
+                  ? `${deficitSeries.summary.avgIntake} kcal`
+                  : '—'}
               </div>
             </div>
-          )}
+            <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
+              <div className="text-[10px] text-zinc-500 uppercase">
+                {deficitSeries.summary.totalBalance <= 0 ? 'Tổng Deficit' : 'Tổng Surplus'}
+              </div>
+              <div
+                className={`text-base font-bold mt-0.5 tabular-nums ${
+                  deficitSeries.summary.totalBalance <= 0 ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              >
+                {deficitSeries.summary.loggedDays > 0
+                  ? `${deficitSeries.summary.totalBalance > 0 ? '+' : ''}${deficitSeries.summary.totalBalance} kcal`
+                  : '—'}
+              </div>
+            </div>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
+              <div className="text-[10px] text-zinc-500 uppercase">Đạt mục tiêu</div>
+              <div className="text-base font-bold text-white mt-0.5 tabular-nums">
+                {deficitSeries.summary.onTrackDays}/{deficitSeries.summary.loggedDays} ngày
+              </div>
+            </div>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-3">
+              <div className="text-[10px] text-zinc-500 uppercase">Ước tính từ kcal</div>
+              <div
+                className={`text-sm font-bold mt-0.5 tabular-nums ${
+                  deficitSeries.summary.estWeightChangeKg <= 0
+                    ? 'text-emerald-400'
+                    : 'text-amber-400'
+                }`}
+              >
+                {deficitSeries.summary.loggedDays > 0
+                  ? `${deficitSeries.summary.estWeightChangeKg > 0 ? '+' : ''}${deficitSeries.summary.estWeightChangeKg} kg`
+                  : '—'}
+              </div>
+              {deficitSeries.summary.actualWeightChangeKg !== null && (
+                <div className="text-[10px] text-zinc-400 mt-0.5 tabular-nums">
+                  Cân thực tế:{' '}
+                  <span className="font-semibold text-zinc-200">
+                    {deficitSeries.summary.actualWeightChangeKg > 0 ? '+' : ''}
+                    {deficitSeries.summary.actualWeightChangeKg} kg
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
 
-          {/* Deficit BarChart */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">Deficit / Surplus theo ngày (kcal)</h3>
-              <span className="text-[11px] text-zinc-500">14 ngày gần nhất</span>
+          {/* Chart Card */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setDeficitChartMode('balance')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                    deficitChartMode === 'balance'
+                      ? 'bg-zinc-800 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Chênh lệch TDEE
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeficitChartMode('intake')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                    deficitChartMode === 'intake'
+                      ? 'bg-zinc-800 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Nạp vs TDEE
+                </button>
+              </div>
+              <span className="text-[11px] text-zinc-500">{rangeDays} ngày</span>
             </div>
 
-            {deficitChartData.length === 0 ? (
+            {deficitSeries.summary.loggedDays === 0 && !deficitSeries.days.some((d) => d.intake !== null) ? (
               <div className="h-52 flex items-center justify-center text-sm text-zinc-500 text-center px-4">
-                Chưa có dữ liệu ăn uống. Hãy log món ăn ở tab Dinh dưỡng để xem biểu đồ Deficit từ TDEE!
+                Chưa có dữ liệu ăn uống trong {rangeDays} ngày qua. Hãy log món ăn ở tab Dinh dưỡng để xem biểu đồ Deficit từ TDEE!
               </div>
-            ) : (
+            ) : deficitChartMode === 'balance' ? (
               <div className="h-60 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={deficitChartData}>
+                  <BarChart data={deficitSeries.days}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
-                    <XAxis dataKey="date" stroke="#71717a" fontSize={11} />
-                    <YAxis stroke="#71717a" fontSize={11} width={45} />
-                    <ReferenceLine y={0} stroke="#52525b" />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#18181b',
-                        borderColor: '#3f3f46',
-                        borderRadius: '12px',
-                        fontSize: '12px',
-                      }}
-                      formatter={(value: number) => [
-                        value >= 0 ? `Thâm hụt ${value} kcal` : `Dư ${Math.abs(value)} kcal`,
-                        'So với TDEE',
-                      ]}
+                    <XAxis dataKey="label" stroke="#71717a" fontSize={10} />
+                    <YAxis stroke="#71717a" fontSize={10} width={45} />
+                    <ReferenceLine y={0} stroke="#71717a" />
+                    <ReferenceLine
+                      y={targetOffset}
+                      stroke="#38bdf8"
+                      strokeDasharray="4 4"
+                      strokeWidth={1.5}
                     />
-                    <Bar dataKey="deficit" radius={[6, 6, 0, 0]}>
-                      {deficitChartData.map((entry, idx) => (
-                        <Cell
-                          key={idx}
-                          fill={entry.deficit >= 0 ? '#10b981' : '#f59e0b'}
-                        />
+                    <Tooltip content={<DeficitTooltip />} />
+                    <Bar dataKey="balance" radius={[4, 4, 0, 0]}>
+                      {deficitSeries.days.map((entry, idx) => (
+                        <Cell key={idx} fill={STATUS_COLOR_MAP[entry.status]} />
                       ))}
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+            ) : (
+              <div className="h-60 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={deficitSeries.days}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+                    <XAxis dataKey="label" stroke="#71717a" fontSize={10} />
+                    <YAxis stroke="#71717a" fontSize={10} width={45} />
+                    <ReferenceLine
+                      y={tdeeMeta.tdee}
+                      stroke="#f59e0b"
+                      strokeDasharray="4 4"
+                      strokeWidth={1.5}
+                    />
+                    <ReferenceLine
+                      y={tdeeMeta.targetCalories}
+                      stroke="#38bdf8"
+                      strokeDasharray="4 4"
+                      strokeWidth={1.5}
+                    />
+                    <Tooltip content={<DeficitTooltip />} />
+                    <Bar dataKey="intake" radius={[4, 4, 0, 0]}>
+                      {deficitSeries.days.map((entry, idx) => (
+                        <Cell key={idx} fill={STATUS_COLOR_MAP[entry.status]} />
+                      ))}
+                    </Bar>
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
             )}
+          </div>
+
+          {/* Compact Daily List */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-zinc-800 text-xs font-bold text-zinc-300">
+              Chi tiết theo ngày
+            </div>
+            <div className="divide-y divide-zinc-800/70 max-h-72 overflow-y-auto">
+              {displayDaysReversed.map((d) => (
+                <div
+                  key={d.date}
+                  className={`px-4 py-2.5 flex items-center justify-between text-xs ${
+                    d.intake === null ? 'text-zinc-500' : 'text-zinc-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: STATUS_COLOR_MAP[d.status] }}
+                    />
+                    <span className="font-semibold tabular-nums">{d.label}</span>
+                    {d.isToday && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 font-semibold">
+                        Hôm nay
+                      </span>
+                    )}
+                  </div>
+                  {d.intake === null || d.balance === null ? (
+                    <span className="text-zinc-500">—</span>
+                  ) : (
+                    <div className="flex items-center gap-3 tabular-nums">
+                      <span className="text-zinc-400">{d.intake} kcal</span>
+                      <span
+                        className={`font-bold w-20 text-right ${
+                          d.balance <= 0 ? 'text-emerald-400' : 'text-amber-400'
+                        }`}
+                      >
+                        {d.balance > 0 ? '+' : ''}
+                        {d.balance}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

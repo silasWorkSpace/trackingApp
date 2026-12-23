@@ -36,6 +36,7 @@ export function App() {
   } = useAppStore();
 
   const [tab, setTab] = useState<TabId>('workout');
+  const [progressSubTab, setProgressSubTab] = useState<'exercise' | 'weight' | 'deficit'>('exercise');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isWorkoutMinimized, setIsWorkoutMinimized] = useState(false);
 
@@ -129,9 +130,18 @@ export function App() {
       <main className="flex-1 px-4 pt-4 pb-20">
         {tab === 'workout' && <WorkoutPage />}
         {tab === 'history' && <HistoryPage />}
-        {tab === 'progress' && <ProgressPage />}
+        {tab === 'progress' && (
+          <ProgressPage subTab={progressSubTab} onSubTabChange={setProgressSubTab} />
+        )}
         {tab === 'exercises' && <ExercisesPage />}
-        {tab === 'nutrition' && <NutritionPage />}
+        {tab === 'nutrition' && (
+          <NutritionPage
+            onOpenDeficitChart={() => {
+              setProgressSubTab('deficit');
+              setTab('progress');
+            }}
+          />
+        )}
       </main>
 
       {/* Bottom Navigation Bar */}

@@ -676,17 +676,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   saveNutritionTarget: async (target) => {
-    const { user } = get();
+    const { user, nutritionTarget: currentTarget } = get();
     const userId = user?.id ?? 'local';
+    const nextTdee = target.tdee_calories ?? currentTarget.tdee_calories;
+    const nextGoal = target.goal_type ?? currentTarget.goal_type;
     const nextTarget: NutritionTarget = {
       user_id: userId,
       calories: target.calories,
       protein_g: target.protein_g,
       carbs_g: target.carbs_g,
       fat_g: target.fat_g,
+      tdee_calories: nextTdee,
+      goal_type: nextGoal,
       updated_at: new Date().toISOString(),
     };
     set({ nutritionTarget: nextTarget });
+    try {
+      if (typeof localStorage !== 'undefined' && (nextTdee !== undefined || nextGoal !== undefined)) {
+        const raw = localStorage.getItem('ironlog_tdee_meta');
+        const prev = raw ? (JSON.parse(raw) as { tdee?: number; goal?: string }) : {};
+        localStorage.setItem(
+          'ironlog_tdee_meta',
+          JSON.stringify({
+            tdee: nextTdee ?? prev.tdee,
+            goal: nextGoal ?? prev.goal,
+          }),
+        );
+      }
+    } catch {
+      // Ignore storage errors (quota/private mode)
+    }
     await persistLocalCaches({ nutritionTarget: nextTarget });
 
     const pendingCount = await queueAndSyncMutation(
